@@ -8,4 +8,4 @@ ZQSD / WASD bouger · Maj sprinter · C glissade · Espace sauter · Clic gauche
 
 ## Crédits
 - Décor (modèles, atlas, shaders adaptés) : [Prehistoric Low Poly Plants PS1 Assets Pack](https://fsaur.itch.io/prehistoric-assets-pack-with-animation) par FSaur, sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Les modèles sont intégrés tels quels (encodés dans `models.js`).
-- Moteur : [three.js](https://threejs.org) r128. Réseau : [PeerJS](https://peerjs.com).
+- Moteur : [three.js](https://threejs.org) r128. Réseau : [Trystero](https://github.com/dmotz/trystero) (WebRTC pair à pair).

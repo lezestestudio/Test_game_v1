@@ -434,12 +434,18 @@ function sfx(type) {
     g.gain.setValueAtTime(P[4], t0); g.gain.exponentialRampToValueAtTime(.001, t0 + P[3] + .03); o.start(t0); o.stop(t0 + P[3] + .05);
   } catch (e) {}
 }
+// Fixed pool of point lights, always in the scene. Adding or removing a light changes the light
+// count, which makes three.js recompile every lit material: that caused the big fps drops.
+const LPOOL = []; for (let i = 0; i < 6; i++) { const L = new T.PointLight(0xffffff, 0, 5, 2); L.layers.enable(1); L.position.set(0, -50, 0); scene.add(L); LPOOL.push(L); }
+let lpI = 0;
+function takeLight(color, I, dist, decay, p) { const L = LPOOL[lpI++ % LPOOL.length]; L.color.set(color); L.intensity = I; L.distance = dist; L.decay = decay; L.position.copy(p); L.userData.owner = (L.userData.owner || 0) + 1; return { L, id: L.userData.owner }; }
+function dropLight(h) { if (h && h.L.userData.owner === h.id) { h.L.intensity = 0; h.L.position.set(0, -50, 0); } }
 function burst(p, color, n = 20, speed = 4, life = .45, size = 4) {
   const pos = new Float32Array(n * 3), vel = [];
   for (let i = 0; i < n; i++) { pos.set([p.x, p.y, p.z], i * 3); vel.push(new T.Vector3(R(-1, 1), R(.3, 1.5), R(-1, 1)).multiplyScalar(R(.4, 1) * speed)); }
   const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3));
   const pts = new T.Points(g, new T.PointsMaterial({ color, size, sizeAttenuation: false, transparent: true }));
-  const L = new T.PointLight(color, 2, 5, 2); L.position.copy(p); L.layers.enable(1); scene.add(pts, L);
+  const L = takeLight(color, 2, 5, 2, p); scene.add(pts);
   fx.push({ obj: pts, L, vel, life, max: life, kind: 'burst' });
 }
 function muzzleWorld(w, out) { if (tps) { out.copy(w.muzzle); return HERO.guns[W.indexOf(w)].localToWorld(out); } out.copy(w.muzzle); w.g.localToWorld(out); return camera.localToWorld(out); }
@@ -528,10 +534,10 @@ function explode(p, remote) {
   geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('col', new T.BufferAttribute(col, 3));
   geo.setAttribute('a', new T.BufferAttribute(al, 1)); geo.setAttribute('sz', new T.BufferAttribute(sz, 1));
   const pts = new T.Points(geo, nukeMat); pts.frustumCulled = false; pts.position.copy(p); scene.add(pts);
-  const L = new T.PointLight(0xffa040, 8, 28, 1.5); L.layers.enable(1); L.position.y = 2; pts.add(L);
+  const L = takeLight(0xffa040, 8, 28, 1.5, tmp.copy(p).setY(p.y + 2));
   const H = 5.5 * S, CAP = 1.6 * S; // column height and cap radius
   let age = 0;
-  fx.push({ obj: pts, life: 4.2, max: 4.2, kind: 'nuke', update(kk, dt) {
+  fx.push({ obj: pts, L, life: 4.2, max: 4.2, kind: 'nuke', update(kk, dt) {
     age += dt; nukeMat.uniforms.uScale.value = (retro ? rt.height : renderer.domElement.height) * .5;
     for (let i = 0; i < N; i++) {
       const i3 = i * 3, k = kind[i];
@@ -552,7 +558,7 @@ function explode(p, remote) {
     }
     if (age < .12) { for (let i = 0; i < 40; i++) { col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = 1; al[i] = 1; } } // white flash core
     geo.attributes.position.needsUpdate = geo.attributes.col.needsUpdate = geo.attributes.a.needsUpdate = true;
-    L.intensity = Math.max(0, 8 * (1 - age * 1.5));
+    if (L.L.userData.owner === L.id) L.L.intensity = Math.max(0, 8 * (1 - age * 1.5));
   } });
   if (flashEl && d < 60) { flashEl.style.transition = 'none'; flashEl.style.opacity = String(Math.max(.15, .6 - d / 60)); requestAnimationFrame(() => { flashEl.style.transition = 'opacity .6s'; flashEl.style.opacity = '0'; }); }
   shake = Math.max(shake, Math.max(0, 1.1 - d / 25)); sfx('boom');
@@ -596,12 +602,12 @@ function updateWeapon(dt, t, moving, run) {
   }
   for (let i = fx.length - 1; i >= 0; i--) {
     const f = fx[i]; f.life -= dt; const k = Math.max(0, f.life / f.max);
-    if (f.kind === 'burst') { const p = f.obj.geometry.attributes.position; for (let j = 0; j < f.vel.length; j++) { f.vel[j].y -= 9 * dt; p.setXYZ(j, p.getX(j) + f.vel[j].x * dt, p.getY(j) + f.vel[j].y * dt, p.getZ(j) + f.vel[j].z * dt); } p.needsUpdate = true; f.obj.material.opacity = k; f.L.intensity = k * 3; }
+    if (f.kind === 'burst') { const p = f.obj.geometry.attributes.position; for (let j = 0; j < f.vel.length; j++) { f.vel[j].y -= 9 * dt; p.setXYZ(j, p.getX(j) + f.vel[j].x * dt, p.getY(j) + f.vel[j].y * dt, p.getZ(j) + f.vel[j].z * dt); } p.needsUpdate = true; f.obj.material.opacity = k; if (f.L.L.userData.owner === f.L.id) f.L.L.intensity = k * 3; }
     if (f.kind === 'beam') { f.obj.material.opacity = k; f.obj2.material.opacity = k; }
     if (f.kind === 'ball') { f.obj.scale.setScalar(.5 + (1 - k) * 3.2); f.obj.material.opacity = k; }
     if (f.kind === 'nuke') f.update(k, dt);
     if (f.kind === 'ring') { f.obj.scale.setScalar(1 + (1 - k) * 5); f.obj.material.opacity = k; }
-    if (f.life <= 0) { scene.remove(f.obj); if (f.obj2) scene.remove(f.obj2); if (f.L) scene.remove(f.L); if (f.kind === 'nuke') f.obj.geometry.dispose(); else { f.obj.geometry !== beamGeo && f.obj.geometry.dispose(); f.obj.material.dispose(); } f.obj2 && f.obj2.material.dispose(); fx.splice(i, 1); }
+    if (f.life <= 0) { scene.remove(f.obj); if (f.obj2) scene.remove(f.obj2); if (f.L) dropLight(f.L); if (f.kind === 'nuke') f.obj.geometry.dispose(); else { f.obj.geometry !== beamGeo && f.obj.geometry.dispose(); f.obj.material.dispose(); } f.obj2 && f.obj2.material.dispose(); fx.splice(i, 1); }
   }
   shake = Math.max(0, shake - dt * 1.4);
 }
@@ -1338,7 +1344,20 @@ function frame(dt, t) {
 window.__frame = frame;
 const clock = new T.Clock(); let t = 0;
 function loop() { const dt = Math.min(clock.getDelta(), .05); t += dt; frame(dt, t); if (!window.__stop) requestAnimationFrame(loop); }
-Promise.all(tasks).then(() => { document.getElementById('load').remove(); window.__ready = 1; });
+// warm-up: compile the effect shaders once while loading, so the first shot/explosion doesn't freeze
+function warmUp() {
+  const at = new T.Vector3(0, -40, 0), tmpObjs = [];
+  const add = o => { o.position.copy(at); o.frustumCulled = false; scene.add(o); tmpObjs.push(o); };
+  const pg = new T.BufferGeometry(); pg.setAttribute('position', new T.BufferAttribute(new Float32Array(3), 3));
+  pg.setAttribute('col', new T.BufferAttribute(new Float32Array(3), 3)); pg.setAttribute('a', new T.BufferAttribute(new Float32Array(1), 1)); pg.setAttribute('sz', new T.BufferAttribute(new Float32Array(1), 1));
+  add(new T.Points(pg, new T.PointsMaterial({ color: 0xffffff, size: 3, sizeAttenuation: false, transparent: true })));
+  add(new T.Points(pg, nukeMat));
+  add(new T.Mesh(beamGeo, new T.MeshBasicMaterial({ color: 0x9dffbf, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false })));
+  add(new T.Mesh(beamGeo, new T.MeshBasicMaterial({ color: 0xc8ffd8, transparent: true, depthWrite: false, fog: false })));
+  try { renderer.compile(scene, camera); } catch (e) {}
+  tmpObjs.forEach(o => { scene.remove(o); if (o.material !== nukeMat) o.material.dispose(); });
+}
+Promise.all(tasks).then(() => { warmUp(); document.getElementById('load').remove(); window.__ready = 1; });
 loop();
 }
 </script>
