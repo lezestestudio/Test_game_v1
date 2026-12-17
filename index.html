@@ -47,7 +47,7 @@ button:focus-visible{outline:2px solid #f6d64a;outline-offset:2px}
 <div id="help">Clique pour jouer · ZQSD / WASD bouger · Maj courir · Espace sauter · Clic gauche tirer · 1 2 3 ou molette changer d'arme · Échap libérer la souris<br>Sur mobile : glisse pour regarder, touche pour tirer, deux doigts pour avancer</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script type="module">import { joinRoom } from "https://esm.run/trystero@0.27.0"; window.joinRoom = joinRoom;</script>
 <script src="models.js"></script>
 <script>
 {
@@ -1154,7 +1154,7 @@ const portalReady = new Promise(res => loader.parse(Uint8Array.from(atob(MODELS.
 }, () => res(null)));
 Promise.all([portalReady, ...tasks]).then(([geo]) => { if (geo) buildPortals(geo); });
 
-// ---- DUEL 1 contre 1: peer-to-peer with PeerJS. The host shares a link; the guest opens it. Each player sends its state ~20x/s.
+// ---- DUEL 1 contre 1: peer-to-peer (Trystero/WebRTC). The host shares a link; the guest opens it. Each player sends its state ~20x/s.
 // Hits are decided by the shooter (it sends "h" with the damage), the victim applies it and answers "k" when it dies.
 const NET = { on: false, peer: null, conn: null, role: null, sendT: 0, score: [0, 0], status: '' };
 const RIVAL = makeHero(); RIVAL.g.visible = RIVAL.shadow.visible = false; for (const k of HCH) RIVAL.q[k] = 0;
@@ -1171,49 +1171,41 @@ function spawnPoint(far) {
   }
   return new T.Vector3(0, 0, 18);
 }
-function netSend(m) { if (NET.conn && NET.conn.open) NET.conn.send(m); }
-function renderDuelScore() { stats.textContent = 'Duel · Toi ' + NET.score[0] + ' – ' + NET.score[1] + ' Adversaire'; }
-function startDuel(conn) {
-  NET.conn = conn; NET.on = true;
-  for (const m of monsters) m.g.visible = false; // monsters are local only: hidden during a duel
-  deadEl.textContent = "L'adversaire t'a eu…";
-  clearTimeout(NET.timer);
-  NET.timer = setTimeout(() => { if (!conn.open) duelStatus("La connexion n'aboutit pas : vos deux réseaux bloquent la liaison directe. Réessayez, ou l'un de vous peut passer en partage de connexion (4G/5G). (étape : " + (conn.peerConnection ? conn.peerConnection.iceConnectionState : 'aucune') + ')'); }, 20000);
-  const pc = () => conn.peerConnection; let watch = setInterval(() => { if (conn.open || !NET.conn) return clearInterval(watch); const st = pc() ? pc().iceConnectionState : ''; if (st === 'checking') duelMsg.textContent = 'Les deux jeux se cherchent…'; if (st === 'failed') duelMsg.textContent = 'Liaison impossible entre vos deux réseaux.'; }, 500);
-  conn.on('open', () => {
-    clearTimeout(NET.timer); clearInterval(watch);
-    duelStatus('Connecté ! Bonne chance.'); setTimeout(() => { if (NET.conn === conn) duelEl.style.display = 'none'; }, 2500);
-    pl.p.copy(NET.role === 'host' ? new T.Vector3(0, 0, 18) : spawnPoint(new T.Vector3(0, 0, 18))); pl.vy = 0; player.hp = 100; renderStats(); renderDuelScore();
-  });
-  conn.on('data', onNet);
-  conn.on('close', () => { duelStatus("L'adversaire s'est déconnecté."); RIVAL.g.visible = RIVAL.shadow.visible = false; RIVAL.net.have = false; NET.conn = null; });
-  conn.on('error', er => duelStatus('Erreur de connexion : ' + er));
-}
-// STUN finds a direct route; the TURN relays carry the game when the two networks block a direct connection
-const PEER_OPTS = window.__peerOpts || { debug: 1, config: { iceServers: [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+// Connection: Trystero (free, no game server). Both players join the same named "room" through public relays, in any order,
+// then talk directly over WebRTC. STUN finds a direct route; TURN relays carry the game when the networks block it.
+const TURN = [
   { urls: 'turn:eu-0.turn.peerjs.com:3478', username: 'peerjs', credential: 'peerjsp' },
   { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
-] } };
-function newPeer(id) { const P = window.Peer; if (!P) { duelStatus("Le module de connexion n'a pas pu se charger (bloqueur de pub ?)."); return null; } return id ? new P(id, PEER_OPTS) : new P(PEER_OPTS); }
-function hostDuel() {
-  if (NET.peer) return;
-  const id = 'ile-prehisto-' + Math.random().toString(36).slice(2, 8);
-  const peer = NET.peer = newPeer(id); if (!peer) return; NET.role = 'host';
-  duelStatus('Préparation du lien…');
-  peer.on('open', () => duelStatus('Envoie ce lien à ton pote, la partie commence dès qu\'il l\'ouvre :', location.href.split('#')[0] + '#duel=' + id));
-  peer.on('connection', c => { if (NET.conn && NET.conn.open) { c.close(); return; } duelStatus('Ton pote arrive, connexion en cours…'); startDuel(c); });
-  peer.on('disconnected', () => { if (!NET.conn) { duelStatus('Connexion au service perdue, nouvelle tentative…'); try { peer.reconnect(); } catch (e) {} } });
-  peer.on('error', er => duelStatus('Erreur : ' + (er.type || er)));
+];
+function netSend(m) { if (NET.peerIn && NET.send) NET.send(m); }
+function renderDuelScore() { stats.textContent = 'Duel · Toi ' + NET.score[0] + ' – ' + NET.score[1] + ' Adversaire'; }
+function enterRoom(name, role) {
+  if (NET.room) return;
+  if (!window.joinRoom) { duelStatus("Le module de connexion n'a pas pu se charger (bloqueur de pub ?). Recharge la page."); return; }
+  NET.role = role; NET.name = name; NET.on = true;
+  for (const m of monsters) m.g.visible = false; // monsters are local only: hidden during a duel
+  deadEl.textContent = "L'adversaire t'a eu…";
+  let room;
+  try { room = NET.room = window.joinRoom({ appId: 'lezestestudio-ile-prehistorique', identity: 'none', maxUsers: 2, turnConfig: TURN }, name); }
+  catch (er) { duelStatus('Erreur de connexion : ' + er.message); return; }
+  const act = room.makeAction('g');
+  NET.send = m => { try { act.send(m); } catch (e) {} };
+  act.onMessage(d => onNet(d));
+  room.onUserJoin(() => {
+    NET.peerIn = true; clearTimeout(NET.timer);
+    duelStatus('Connecté ! Bonne chance.'); setTimeout(() => { if (NET.peerIn) duelEl.style.display = 'none'; }, 2500);
+    pl.p.copy(NET.role === 'host' ? new T.Vector3(0, 0, 18) : spawnPoint(new T.Vector3(0, 0, 18))); pl.vy = 0; player.hp = 100; renderStats(); renderDuelScore();
+  });
+  room.onUserLeave(() => { NET.peerIn = false; duelStatus("L'adversaire s'est déconnecté. Il peut revenir avec le même lien."); RIVAL.g.visible = RIVAL.shadow.visible = false; RIVAL.net.have = false; });
+  if (room.onError) room.onError(er => { if (er && er.code === 'room-full') duelStatus('Cette partie est déjà pleine (2 joueurs).'); });
+  const link = location.href.split('#')[0] + '#duel=' + name;
+  if (role === 'host') duelStatus('Envoie ce lien à ton pote. La partie commence dès qu\'il l\'ouvre (vous pouvez arriver dans n\'importe quel ordre) :', link);
+  else duelStatus('Recherche de ton pote dans la salle « ' + name + ' »…');
+  NET.timer = setTimeout(() => { if (!NET.peerIn) duelMsg.textContent = 'Toujours personne… Vérifiez que vous avez le même lien. Si vous êtes tous les deux sur la page depuis plus d\'une minute, vos réseaux bloquent peut-être la liaison : essayez en partage de connexion 4G/5G.'; }, 45000);
 }
-function joinDuel(id) {
-  const peer = NET.peer = newPeer(); if (!peer) return; NET.role = 'guest';
-  duelStatus('Connexion au service de mise en relation…');
-  peer.on('open', () => { duelStatus('Recherche de la partie de ton pote…'); startDuel(peer.connect(id, { reliable: true })); });
-  peer.on('error', er => duelStatus(er.type === 'peer-unavailable' ? "La partie n'existe plus : demande un nouveau lien." : 'Erreur : ' + (er.type || er)));
-}
+function hostDuel() { if (!NET.room) enterRoom('salle-' + Math.random().toString(36).slice(2, 8), 'host'); }
 document.getElementById('bDuel').onclick = e => { e.stopPropagation(); hostDuel(); };
-{ const m = location.hash.match(/duel=([\w-]+)/); if (m) Promise.all(tasks).then(() => setTimeout(() => joinDuel(m[1]), 300)); }
+{ const m = location.hash.match(/duel=([\w-]+)/); if (m) Promise.all(tasks).then(() => setTimeout(() => enterRoom(m[1], 'guest'), 300)); }
 const V3 = a => new T.Vector3(a[0], a[1], a[2]), A3 = v => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)];
 function onNet(m) {
   const R_ = RIVAL.net;
@@ -1234,7 +1226,7 @@ function netUpdate(dt, t) {
   hitCool -= dt;
   if (!NET.on) return;
   NET.sendT -= dt;
-  if (NET.sendT <= 0 && NET.conn && NET.conn.open) {
+  if (NET.sendT <= 0 && NET.peerIn) {
     NET.sendT = .05; const o = HERO.lastO;
     netSend({ t: 's', p: A3(pl.p), y: +(tps ? HERO.yaw : pl.yaw + Math.PI).toFixed(3), c: cur, d: player.dead ? 1 : 0,
       o: o ? { s: +o.speed.toFixed(2), ph: +o.phase.toFixed(2), g: o.ground ? 1 : 0, vy: +o.vy.toFixed(2), cr: +o.crouch.toFixed(2), sw: +o.slideW.toFixed(2), a: +o.aim.toFixed(2), ap: +o.aimPitch.toFixed(2), k: +o.kick.toFixed(2) } : null });
