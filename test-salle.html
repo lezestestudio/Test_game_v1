@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Test de connexion duel</title>
+<style>body{font:15px monospace;background:#1e2814;color:#fff7c8;padding:20px;max-width:900px}pre{white-space:pre-wrap;background:#10180c;padding:10px}a{color:#ffe14a}</style></head>
+<body><h2>Test de connexion du duel (sans le jeu)</h2>
+<p>Ouvrez tous les deux <b>exactement le même lien</b>, dans n'importe quel ordre.</p>
+<div id="st">Démarrage…</div><pre id="log"></pre>
+<script type="module">
+const log = m => { document.getElementById('log').textContent += new Date().toLocaleTimeString() + '  ' + m + '\n'; };
+const st = m => { document.getElementById('st').textContent = m; log(m); };
+let joinRoom;
+try { ({ joinRoom } = await import('https://esm.run/trystero@0.27.0')); log('Module de connexion chargé.'); }
+catch (e) { st('ERREUR : le module de connexion ne se charge pas (' + e.message + ')'); throw e; }
+let name = (location.hash.match(/salle=([\w-]+)/) || [])[1];
+if (!name) { name = 'test-' + Math.random().toString(36).slice(2, 7); history.replaceState(null, '', '#salle=' + name); }
+log('Salle : ' + name + '  —  lien à partager : ' + location.href);
+const room = joinRoom({ appId: 'lezestestudio-ile-prehistorique-test', identity: 'none', maxUsers: 2, turnConfig: [
+  { urls: 'turn:eu-0.turn.peerjs.com:3478', username: 'peerjs', credential: 'peerjsp' },
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' } ] }, name);
+st('Dans la salle, en attente de l\'autre…');
+const ping = room.makeAction('ping');
+ping.onMessage(d => log('Reçu : ' + d));
+room.onUserJoin(({ userId }) => { st('CONNECTÉ ✔ La liaison fonctionne.'); ping.send('bonjour de ' + navigator.platform); });
+room.onUserLeave(() => st('L\'autre est parti.'));
+if (room.onError) room.onError(e => log('Erreur : ' + (e.code || '') + ' ' + (e.message || '')));
+setTimeout(() => { if (!/CONNECTÉ/.test(document.getElementById('st').textContent)) log('Toujours personne après 40 s.'); }, 40000);
+</script></body></html>
