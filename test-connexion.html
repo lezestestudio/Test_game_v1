@@ -20,8 +20,8 @@ function watch(c) {
   c.on('error', e => st('Erreur liaison : ' + e));
   c.on('close', () => st('Liaison fermée.'));
 }
-const m = location.hash.match(/id=([\w-]+)/);
-const peer = m ? new Peer(OPTS) : new Peer('test-duel-' + Math.random().toString(36).slice(2, 8), OPTS);
+const m = location.hash.match(/[#&]id=([\w-]+)/), h = location.hash.match(/hote=([\w-]+)/);
+const peer = m ? new Peer(OPTS) : new Peer(h ? 'test-duel-' + h[1] : 'test-duel-' + Math.random().toString(36).slice(2, 8), OPTS);
 peer.on('open', id => {
   log('Service de mise en relation : OK (mon id ' + id + ')');
   if (m) { st('Recherche de l\'autre…'); watch(peer.connect(m[1], { reliable: true })); }
