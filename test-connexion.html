@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Test de connexion duel</title>
+<style>body{font:15px monospace;background:#1e2814;color:#fff7c8;padding:20px;max-width:900px}input{width:100%;font:14px monospace}button{font:700 14px monospace;padding:8px 14px;margin:6px 0}pre{white-space:pre-wrap;background:#10180c;padding:10px}</style></head>
+<body><h2>Test de connexion du duel (sans le jeu)</h2>
+<div id="st">Démarrage…</div><div id="lk" style="display:none">Lien à envoyer : <input id="li" readonly><button id="cp">Copier</button></div>
+<pre id="log"></pre>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>
+const log = m => { document.getElementById('log').textContent += new Date().toLocaleTimeString() + '  ' + m + '\n'; };
+const st = m => { document.getElementById('st').textContent = m; log(m); };
+const OPTS = { debug: 1, config: { iceServers: [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: 'turn:eu-0.turn.peerjs.com:3478', username: 'peerjs', credential: 'peerjsp' },
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' } ] } };
+if (!window.Peer) st('ERREUR : PeerJS ne se charge pas (bloqueur de pub ou réseau).');
+function watch(c) {
+  const t = setInterval(() => { const pc = c.peerConnection; if (pc) log('ICE : ' + pc.iceConnectionState + ' / ' + pc.connectionState); if (c.open) clearInterval(t); }, 1500);
+  c.on('open', () => { st('CONNECTÉ ✔ La liaison fonctionne.'); c.send('bonjour'); });
+  c.on('data', d => log('Reçu : ' + d));
+  c.on('error', e => st('Erreur liaison : ' + e));
+  c.on('close', () => st('Liaison fermée.'));
+}
+const m = location.hash.match(/id=([\w-]+)/);
+const peer = m ? new Peer(OPTS) : new Peer('test-duel-' + Math.random().toString(36).slice(2, 8), OPTS);
+peer.on('open', id => {
+  log('Service de mise en relation : OK (mon id ' + id + ')');
+  if (m) { st('Recherche de l\'autre…'); watch(peer.connect(m[1], { reliable: true })); }
+  else { st('En attente de l\'autre joueur…'); document.getElementById('lk').style.display = 'block'; document.getElementById('li').value = location.href.split('#')[0] + '#id=' + id; }
+});
+peer.on('connection', c => { st('L\'autre arrive…'); watch(c); });
+peer.on('error', e => st('ERREUR : ' + (e.type || e) + ' ' + (e.message || '')));
+document.getElementById('cp').onclick = () => { const i = document.getElementById('li'); i.select(); navigator.clipboard && navigator.clipboard.writeText(i.value); };
+</script></body></html>
